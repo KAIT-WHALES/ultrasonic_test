@@ -2,6 +2,7 @@
 #include "app.h"
 
 #include <stdio.h>
+#include <stdbool.h>
 #include <spike/hub/display.h>
 #include <spike/hub/speaker.h>
 #include <spike/hub/system.h>
@@ -9,10 +10,25 @@
 #include <serial/newlib.h>
 #include <syssvc/serial.h>
 #include <spike/pup/ultrasonicsensor.h>
+#include <spike/pup/forcesensor.h>
 
 #define beep() hub_speaker_play_tone(NOTE_C4, 100)
 static const pbio_port_id_t
-  sonic_sensor_port    = PBIO_PORT_ID_F;
+  sonic_sensor_port    = PBIO_PORT_ID_F,
+  force_sensor_port    = PBIO_PORT_ID_D;
+
+/* フォースセンサーを「押した」とみなす力[N](whale-doneのスタート待ちと同じ値) */
+#define FORCE_PRESS_N 0.5f
+
+/* 測定モード。フォースセンサーを押すたびに切り替わる */
+typedef enum {
+  MODE_TRAW,   /* pbioを直接叩いて生の往復エコー時間を読む */
+  MODE_DIST,   /* 標準API(DISTL)で距離を読む */
+} measure_mode_t;
+
+static void show_mode(measure_mode_t mode) {
+  hub_display_char(mode == MODE_TRAW ? 'T' : 'D');
+}
 
 /* TRAW[us] -> 距離[mm]。音速343m/s、往復なので÷2、us->sで÷1000、まとめて÷2000 */
 #define TRAW_SOUND_NUM 343
@@ -45,19 +61,35 @@ void main_task(intptr_t unused) {
     dly_tsk(5*1000*1000);
     hub_system_shutdown();
   }
+  pup_device_t *force = pup_force_sensor_get_device(force_sensor_port);
+
+  measure_mode_t mode = MODE_TRAW;
+  bool was_pressed = false;
+  show_mode(mode);
+
   while (1) {
 
-    int dist = pup_ultrasonic_sensor_distance(sonic);  /* DISTL[mm] */
+    /* 押した瞬間(離れている→押されている)だけ切り替える。
+       押しっぱなしで切り替わり続けないようにするため。 */
+    bool pressed = pup_force_sensor_pressed(force, FORCE_PRESS_N);
+    if (pressed && !was_pressed) {
+      mode = (mode == MODE_TRAW) ? MODE_DIST : MODE_TRAW;
+      show_mode(mode);
+      beep();
+      fprintf(fp, "--- MODE: %s ---\n", mode == MODE_TRAW ? "TRAW" : "DIST");
+    }
+    was_pressed = pressed;
 
-    /* pbioを直接叩いてTRAW(生の往復エコー時間[us])も読む。
-       DISTLとTRAWを毎周期行き来するのはモード切替のたび50ms掛かるため
-       本来は避けるべきだが、本プログラムは両方式を見比べるための
-       検証用なので許容する。 */
-    int32_t traw_us = 0;
-    pup_device_get_values(sonic, PBIO_IODEV_MODE_PUP_ULTRASONIC_SENSOR__TRAW, &traw_us);
-    int32_t traw_mm = traw_to_mm(traw_us);
-
-    fprintf(fp, "DISTL=%dmm TRAW=%dus(%dmm)\n", dist, traw_us, traw_mm);
+    if (mode == MODE_TRAW) {
+      /* pbioを直接叩いてTRAW(生の往復エコー時間[us])を読む */
+      int32_t traw_us = 0;
+      pup_device_get_values(sonic, PBIO_IODEV_MODE_PUP_ULTRASONIC_SENSOR__TRAW, &traw_us);
+      int32_t traw_mm = traw_to_mm(traw_us);
+      fprintf(fp, "TRAW=%dus(%dmm)\n", traw_us, traw_mm);
+    } else {
+      int dist = pup_ultrasonic_sensor_distance(sonic);  /* DISTL[mm] */
+      fprintf(fp, "DISTL=%dmm\n", dist);
+    }
 
   }
 
