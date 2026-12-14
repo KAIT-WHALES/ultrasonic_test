@@ -57,7 +57,7 @@ void main_task(intptr_t unused) {
     pup_device_get_values(sonic, PBIO_IODEV_MODE_PUP_ULTRASONIC_SENSOR__TRAW, &traw_us);
     int32_t traw_mm = traw_to_mm(traw_us);
 
-    fprintf(fp, "DISTL=%dmm TRAW=%dus(%dmm)\n ", dist, traw_us, traw_mm);
+    fprintf(fp, "DISTL=%dmm TRAW=%dus(%dmm)\n", dist, traw_us, traw_mm);
 
   }
 
